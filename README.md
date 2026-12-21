@@ -19,6 +19,10 @@ Sin `keystore.properties`, el APK sale sin firmar.
 
 `app/src/musica/assets/ytcore.js` se arma con `ytcore/`: `npm ci && npm run build` (YouTube.js, core-js y piezas propias).
 
+## Ayudante de YouTube para PC
+
+`pc-ayudante/` es el programa aparte que usa **Play Pro para PC** (Windows) para buscar y reproducir YouTube. Usa el mismo motor que las apps de Android. Play Pro lo abre y le habla por texto, una línea JSON por pedido. Se arma con `gradle jar` (JDK 21).
+
 ## Piezas de otros
 
 - [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0) y el generador de tokens de [NewPipe](https://github.com/TeamNewPipe/NewPipe) (GPL-3.0), en `motor/potoken`.
