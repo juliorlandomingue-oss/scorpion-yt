@@ -1,0 +1,8 @@
+{
+  "name": "ytcore",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "youtubei.js": "18.3.0", "core-js": "3.47.0" },
+  "devDependencies": { "esbuild": "0.25.12", "quickjs-emscripten": "0.31.0" }
+}
