@@ -41,6 +41,8 @@ fun PantallaVideo(r: Repro, m: Modifier) = AndroidView(
 @OptIn(UnstableApi::class)
 class Repro(private val c: Context, private val alcance: CoroutineScope, private val conHistorial: Boolean = true) {
     val exo: ExoPlayer = ExoPlayer.Builder(c, DefaultRenderersFactory(c).setEnableDecoderFallback(true))
+        // Arranca con 1,5 s cargados y junta hasta 2 minutos por delante: un corte corto de internet no se nota.
+        .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 120_000, 1_500, 3_000).build())
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         .setHandleAudioBecomingNoisy(true).build()
     private val guardado = YtStore(c)
@@ -55,6 +57,8 @@ class Repro(private val c: Context, private val alcance: CoroutineScope, private
     var dura by mutableLongStateOf(0L); private set
     var calidad by mutableIntStateOf(guardado.quality); private set
     var subtitulo by mutableStateOf<YtStream.Sub?>(null); private set
+    /** Idioma del audio elegido ("" = automático: español primero, si no el original). Se reinicia en cada video. */
+    var audioIdioma by mutableStateOf(""); private set
     /** Cuenta atrás para el próximo video; -1 = no hay. */
     var siguienteEn by mutableIntStateOf(-1)
     var alTerminar: (() -> Unit)? = null
@@ -74,7 +78,11 @@ class Repro(private val c: Context, private val alcance: CoroutineScope, private
             override fun onIsPlayingChanged(p: Boolean) {
                 andando = p
                 Ventana.puedeFlotar = p && conHistorial
-                if (p) { reconectando = false; sanoDesde = System.currentTimeMillis() } else guardar()
+                if (p) {
+                    reconectando = false; sanoDesde = System.currentTimeMillis()
+                    // El que sigue (reproducción automática) se deja preparado mientras se mira este.
+                    if (conHistorial && guardado.autoplay) siguiente?.let { YtClient.precargar(c, it.url, 15_000) }
+                } else guardar()
             }
             override fun onPlaybackStateChanged(e: Int) {
                 cargando = e == Player.STATE_BUFFERING
@@ -88,7 +96,9 @@ class Repro(private val c: Context, private val alcance: CoroutineScope, private
             override fun onPlayerError(e: PlaybackException) {
                 // YouTube corta los enlaces (403): se pide el video de nuevo y sigue en el mismo segundo.
                 if (System.currentTimeMillis() - sanoDesde > 30_000 && sanoDesde > 0) fallos = 0
-                if (fallos < 3) { fallos++; reconectando = true; pedir(if (vivo) 0L else exo.currentPosition.coerceAtLeast(0L)) }
+                // Desde el segundo corte seguido se arma una credencial nueva (la de antes pudo quedar marcada).
+                if (fallos >= 1) com.scorpiontv.yt.motor.Credencial.olvidar()
+                if (fallos < 4) { fallos++; reconectando = true; pedir(if (vivo) 0L else exo.currentPosition.coerceAtLeast(0L)) }
                 else { reconectando = false; error = "No se pudo reproducir este video." }
             }
         })
@@ -114,7 +124,7 @@ class Repro(private val c: Context, private val alcance: CoroutineScope, private
     fun abrir(v: YtItem, desde: Long? = null, volviendo: Boolean = false) {
         guardar()
         item?.takeIf { !volviendo && it.url != v.url }?.let { anteriores.addLast(it); if (anteriores.size > 30) anteriores.removeFirst() }
-        item = v; datos = null; subtitulo = null; fallos = 0; sanoDesde = 0; siguienteEn = -1; pos = 0; dura = v.duration * 1000; reconectando = false
+        item = v; datos = null; subtitulo = null; audioIdioma = ""; fallos = 0; sanoDesde = 0; siguienteEn = -1; pos = 0; dura = v.duration * 1000; reconectando = false
         if (conHistorial) guardado.visto(v)
         pedir(desde ?: if (conHistorial) guardado.position(v.url) else 0L)
     }
@@ -129,11 +139,20 @@ class Repro(private val c: Context, private val alcance: CoroutineScope, private
         exo.stop()
         error = null; cargando = true
         pedido = alcance.launch {
+            // Si el video está descargado, se ve del equipo, sin conexión (y sin gastar datos). Atado a la licencia.
+            com.scorpiontv.yt.motor.Descargas.archivoListo(v.id)?.let { local ->
+                if (Licencia.estado == Licencia.Estado.VENCIDA) { cargando = false; error = "Se te venció la prueba. Renová para ver tus descargas."; return@launch }
+                val g = com.scorpiontv.yt.motor.Descargas.item(v.id)
+                datos = YtStream(g?.titulo ?: v.title, g?.autor ?: v.channel, "", "", -1, g?.duracion ?: v.duration, false, v.thumb, "", "", emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+                try { exo.setMediaSource(YtMedia.localSource(local), desde); exo.prepare(); exo.play() }
+                catch (e: Exception) { cargando = false; error = "No se pudo abrir la descarga." }
+                return@launch
+            }
             while (true) {
                 try {
-                    val s = YtClient.stream(c, v.url)
+                    val s = YtClient.stream(c, v.url, usarListo = fallos == 0)
                     datos = s
-                    exo.setMediaSource(YtMedia.source(s, calidad, subtitulo), if (s.live) C.TIME_UNSET else desde)
+                    exo.setMediaSource(YtMedia.source(s, calidad, subtitulo, audioIdioma), if (s.live) C.TIME_UNSET else desde)
                     exo.prepare(); exo.play()
                     return@launch
                 } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -147,11 +166,11 @@ class Repro(private val c: Context, private val alcance: CoroutineScope, private
     fun reintentar() { fallos = 0; pedir(if (vivo) 0L else pos) }
 
     /** Cambia la calidad o el subtítulo sin perder el lugar. */
-    fun elegir(calidad: Int = this.calidad, sub: YtStream.Sub? = subtitulo) {
-        this.calidad = calidad; subtitulo = sub; guardado.quality = calidad
+    fun elegir(calidad: Int = this.calidad, sub: YtStream.Sub? = subtitulo, audio: String = this.audioIdioma) {
+        this.calidad = calidad; subtitulo = sub; audioIdioma = audio; guardado.quality = calidad
         val s = datos ?: return
         val en = exo.currentPosition
-        try { exo.setMediaSource(YtMedia.source(s, calidad, sub), if (s.live) C.TIME_UNSET else en); exo.prepare() } catch (e: Exception) { error = e.message }
+        try { exo.setMediaSource(YtMedia.source(s, calidad, sub, audio), if (s.live) C.TIME_UNSET else en); exo.prepare() } catch (e: Exception) { error = e.message }
     }
 
     fun alternar() {

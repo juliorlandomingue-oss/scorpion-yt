@@ -2,7 +2,6 @@ package com.scorpiontv.yt.musica
 
 import android.content.Context
 import android.net.Uri
-import com.scorpiontv.yt.motor.YtDownloader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,6 +15,7 @@ data class Linea(val en: Long, val texto: String)
 
 /** La letra: con tiempos si está en LRCLIB (para que acompañe la canción); si no, la de YouTube Music, quieta. */
 object Letras {
+    private val http by lazy { okhttp3.OkHttpClient.Builder().connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS).readTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build() }
     private val guardadas = ConcurrentHashMap<String, List<Linea>>()
     private val marca = Regex("\\[(\\d+):(\\d+(?:\\.\\d+)?)]")
 
@@ -32,7 +32,7 @@ object Letras {
         val titulo = s.title.replace(Regex("\\s*[(\\[].*?[)\\]]"), "").trim()
         val artista = s.artist.split(",", "&", " y ", "•").first().trim()
         val u = Uri.parse("https://lrclib.net/api/search").buildUpon().appendQueryParameter("track_name", titulo).appendQueryParameter("artist_name", artista).build()
-        val a = YtDownloader.client.newCall(Request.Builder().url(u.toString()).header("User-Agent", "Android").build()).execute().use { if (it.isSuccessful) JSONArray(it.body!!.string()) else JSONArray() }
+        val a = http.newCall(Request.Builder().url(u.toString()).header("User-Agent", "Android").build()).execute().use { if (it.isSuccessful) JSONArray(it.body!!.string()) else JSONArray() }
         val dura = duraMs / 1000.0
         (0 until a.length()).map { a.getJSONObject(it) }
             .filter { !it.isNull("syncedLyrics") && (dura <= 0 || abs(it.optDouble("duration") - dura) <= 4) }

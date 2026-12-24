@@ -7,8 +7,8 @@ plugins {
 }
 
 /*
- * Dos apps con el mismo motor: YouTube S (video) y YT Music S (musica). Usan NewPipe Extractor y el generador de
- * tokens de NewPipe (GPL-3), por eso estas dos apps son GPL-3.
+ * Dos apps con el mismo motor propio: YouTube S (video) y YT Music S (musica).
+ * Desde 1.1.0 sin NewPipe: YouTube.js en QuickJS (MIT) + credencial con BgUtils (MIT) en un WebView escondido.
  */
 android {
     namespace = "com.scorpiontv.yt"
@@ -22,8 +22,8 @@ android {
         create("video") {
             dimension = "app"
             applicationId = "com.scorpiontv.youtubes"
-            versionCode = 2
-            versionName = "1.0.1"
+            versionCode = 9
+            versionName = "1.4.0"
             resValue("string", "app_name", "YouTube S")
             buildConfigField("String", "APP", "\"youtube\"")
             buildConfigField("String", "NOMBRE", "\"YouTube S\"")
@@ -32,8 +32,8 @@ android {
         create("musica") {
             dimension = "app"
             applicationId = "com.scorpiontv.ytmusics"
-            versionCode = 2
-            versionName = "1.0.1"
+            versionCode = 9
+            versionName = "1.4.0"
             resValue("string", "app_name", "YT Music S")
             buildConfigField("String", "APP", "\"musica\"")
             buildConfigField("String", "NOMBRE", "\"YT Music S\"")
@@ -78,13 +78,9 @@ android {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     // Motor
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
-    implementation("com.github.TeamNewPipe:nanojson:e9d656ddb49a412a5a0a5d5ef20ca7ef09549996")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("io.reactivex.rxjava3:rxjava:3.1.10")
-    implementation("io.reactivex.rxjava3:rxandroid:3.0.2")
     implementation("androidx.webkit:webkit:1.12.1")
-    "musicaImplementation"("wang.harlon.quickjs:wrapper-android:3.2.3")
+    implementation("wang.harlon.quickjs:wrapper-android:3.2.3")
     // Reproductor
     implementation("androidx.media3:media3-exoplayer:1.7.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.7.1")

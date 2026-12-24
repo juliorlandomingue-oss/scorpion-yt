@@ -2,6 +2,8 @@ package com.scorpiontv.yt.musica
 
 import android.content.Context
 import com.scorpiontv.yt.motor.YtException
+import com.scorpiontv.yt.motor.YtJs
+import com.scorpiontv.yt.motor.YtClient
 import kotlinx.coroutines.TimeoutCancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -98,6 +100,13 @@ object MusicApi {
     /** Los audios de la canción, de mejor a peor calidad. Si el motor principal falla, el de música. */
     suspend fun audio(c: Context, id: String): List<MAudio> {
         try {
+            val a = YtClient.conCredencial(c, "maudio", id, id).optJSONArray("audio") ?: JSONArray()
+            val l = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { MAudio(it.optString("url"), it.optInt("bitrate"), it.optString("mime")) }
+            if (l.isNotEmpty()) return l
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+            android.util.Log.w("MusicApi", "maudio $id: ${e.message}")
+        }
+        try {
             val all = com.scorpiontv.yt.motor.YtClient.stream(c, "https://www.youtube.com/watch?v=$id").audio.filter { it.url.isNotBlank() }
             val mp4 = all.filter { it.mime.contains("mp4") || it.mime.contains("m4a") }
             val pick = (mp4.ifEmpty { all }).let { l -> l.filter { it.original }.ifEmpty { l } }.sortedByDescending { it.bitrate }
@@ -105,8 +114,7 @@ object MusicApi {
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             android.util.Log.w("MusicApi", "sin audio para $id: ${e.message}")
         }
-        val a = call(c, "maudio", id).optJSONArray("audio") ?: JSONArray()
-        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { MAudio(it.optString("url"), it.optInt("bitrate"), it.optString("mime")) }
+        throw YtException("Esta canción no se puede escuchar ahora. Probá de nuevo.")
     }
 
     fun duration(s: Long): String = if (s <= 0) "" else String.format(java.util.Locale.US, "%d:%02d", s / 60, s % 60)

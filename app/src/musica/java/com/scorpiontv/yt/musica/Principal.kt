@@ -149,7 +149,12 @@ fun Principal() {
     val app = c.applicationContext
     val alcance = rememberCoroutineScope()
     val nav = remember { Nav(app, alcance) }
-    LaunchedEffect(Unit) { MusicHub.connect(app) }
+    LaunchedEffect(Unit) {
+        MusicHub.connect(app)
+        com.scorpiontv.yt.motor.Descargas.iniciar(app)
+        // Sin internet: abre directo las descargas (si hay).
+        if (!com.scorpiontv.yt.motor.Red.hay(app) && com.scorpiontv.yt.motor.Descargas.lista("musica").isNotEmpty()) { nav.sitio = "biblioteca"; nav.pila.clear(); nav.pila.add(Pagina.Mia("descargas")) }
+    }
     LaunchedEffect(Ventana.pedido) { if (Ventana.pedido?.getBooleanExtra(MusicService.EXTRA_OPEN_MUSIC, false) == true) { nav.sonando = true; Ventana.pedido = null } }
     // Para ver los controles en la notificación y con la pantalla bloqueada.
     val permiso = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}

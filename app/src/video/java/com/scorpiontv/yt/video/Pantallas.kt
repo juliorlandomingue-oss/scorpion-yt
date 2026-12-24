@@ -22,11 +22,19 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.Downloading
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DownloadDone
+import com.scorpiontv.yt.motor.Descargas
+import com.scorpiontv.yt.motor.DescargasVideo
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -105,7 +113,8 @@ private fun TarjetaGrande(nav: Nav, v: YtItem, conAvatar: Boolean = true) = Colu
 @Composable
 fun TarjetaTele(nav: Nav, v: YtItem, m: Modifier = Modifier, primero: Boolean = false, clave: String = v.url, abrir: (YtItem) -> Unit = nav::ver) = Column(m) {
     val forma = RoundedCornerShape(14.dp)
-    Box(Modifier.recuerda(clave, primero).tocable(forma, 1.03f) { abrir(v) }.padding(5.dp)) { Portada(v, Modifier.fillMaxWidth(), RoundedCornerShape(10.dp)) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Box(Modifier.recuerda(clave, primero).onFocusChanged { if (it.isFocused && v.isVideo && !v.live) YtClient.precargar(ctx, v.url) }.tocable(forma, 1.03f) { abrir(v) }.padding(5.dp)) { Portada(v, Modifier.fillMaxWidth(), RoundedCornerShape(10.dp)) }
     val alTocar by rememberUpdatedState { abrir(v) }
     Column(Modifier.fillMaxWidth().toque { alTocar() }) {
         T(v.title, 16.sp, peso = FontWeight.SemiBold, lineas = 2, alto = 20.sp, m = Modifier.padding(start = 7.dp, top = 6.dp, end = 7.dp))
@@ -298,6 +307,7 @@ fun Tu(nav: Nav) {
                 Renglon("Historial", if (vistos.isEmpty()) "Todavía no viste nada" else "Todo lo que viste", Icons.Outlined.History, m = Modifier.recuerda("h", vistos.isEmpty())) { nav.ir(Pagina.Lista("vistos", "Historial")) }
                 Renglon("Ver después", cuantos("despues"), Icons.Outlined.WatchLater, m = Modifier.recuerda("d")) { nav.ir(Pagina.Lista("despues", "Ver después")) }
                 Renglon("Videos que me gustan", cuantos("gusta"), Icons.Outlined.ThumbUp, m = Modifier.recuerda("g")) { nav.ir(Pagina.Lista("gusta", "Videos que me gustan")) }
+                Renglon("Descargas", Descargas.lista("video").size.let { if (it == 1) "1 video sin internet" else "$it videos sin internet" }, Icons.Outlined.DownloadDone, m = Modifier.recuerda("desc")) { nav.ir(Pagina.Lista("descargas", "Descargas")) }
                 Renglon("Ajustes", "Calidad, modo claro y más", Icons.Outlined.Settings, m = Modifier.recuerda("a")) { nav.ir(Pagina.Ajustes()) }
                 RenglonPro(Modifier.recuerda("p")) { nav.ir(Pagina.Pro()) }
             }
@@ -311,10 +321,17 @@ private fun RenglonPro(m: Modifier, ver: () -> Unit) = Renglon("Pasarme a Play P
 @Composable
 fun ListaPropia(nav: Nav, p: Pagina.Lista) {
     val tele = LocalTele.current
-    val l = remember(YtStore.cambios.intValue) { nav.guardado.lista(p.cual) }
+    val c = LocalContext.current
+    val esDesc = p.cual == "descargas"
+    val l = remember(YtStore.cambios.intValue, Descargas.listos.size) { if (esDesc) DescargasVideo.items() else nav.guardado.lista(p.cual) }
     Column(Modifier.fillMaxSize()) {
-        Encabezado(p.titulo, { nav.pila.remove(p) }) { if (p.cual == "vistos" && l.isNotEmpty()) Pastilla("Borrar todo") { nav.guardado.borrarVistos() } }
-        if (l.isEmpty()) Vacio("La lista está vacía", "Los videos que ${when (p.cual) { "vistos" -> "mires"; "gusta" -> "te gusten"; else -> "guardes" }} van a aparecer acá.")
+        Encabezado(p.titulo, { nav.pila.remove(p) }) {
+            if (p.cual == "vistos" && l.isNotEmpty()) Pastilla("Borrar todo") { nav.guardado.borrarVistos() }
+            if (esDesc && l.isNotEmpty()) Pastilla("Borrar todo") { Descargas.borrarTodo(c, "video") }
+        }
+        if (l.isEmpty()) Vacio(if (esDesc) "No hay descargas" else "La lista está vacía",
+            if (esDesc) "Tocá los tres puntitos de un video y elegí Descargar. Acá quedan para ver sin internet."
+            else "Los videos que ${when (p.cual) { "vistos" -> "mires"; "gusta" -> "te gusten"; else -> "guardes" }} van a aparecer acá.")
         else Cuadros(tele, true) { itemsIndexed(l, key = { _, v -> v.url }) { i, v -> if (tele) TarjetaTele(nav, v, primero = i == 0) else RenglonVideo(nav, v) } }
     }
 }
@@ -397,6 +414,14 @@ fun MenuVideo(nav: Nav, v: YtItem) {
         Renglon(if (despues) "Quitar de Ver después" else "Guardar en Ver después", icono = if (despues) Icons.AutoMirrored.Outlined.PlaylistAddCheck else Icons.AutoMirrored.Outlined.PlaylistAdd) { c.avisar(if (nav.guardado.alternar("despues", v)) "Guardado en Ver después" else "Quitado"); cerrar() }
         Renglon(if (gusta) "Quitar Me gusta" else "Me gusta", icono = if (gusta) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp) { nav.guardado.alternar("gusta", v); cerrar() }
         if (v.channelUrl.isNotBlank()) Renglon("Ir al canal", v.channel, Icons.Outlined.AccountCircle) { cerrar(); nav.ir(Pagina.Canal(v.channelUrl, v.channel)) }
+        when (Descargas.fase(v.id)) {
+            Descargas.Fase.LISTO -> Renglon("Quitar descarga", "Ya lo tenés sin conexión", Icons.Outlined.DeleteOutline) { Descargas.borrar(c, v.id); cerrar() }
+            Descargas.Fase.BAJANDO, Descargas.Fase.EN_COLA -> Renglon("Descargando…", "Esperá un momento", Icons.Outlined.Downloading) {}
+            else -> if (!v.live) {
+                Renglon("Descargar", "Ocupa poco · para ver sin internet", Icons.Outlined.DownloadForOffline) { DescargasVideo.bajar(c, v, DescargasVideo.NORMAL); c.avisar("Descargando…"); cerrar() }
+                Renglon("Descargar en alta calidad", "Se ve mejor, ocupa más", Icons.Outlined.DownloadForOffline) { DescargasVideo.bajar(c, v, DescargasVideo.ALTA); c.avisar("Descargando…"); cerrar() }
+            }
+        }
         Renglon("Compartir", icono = Icons.Outlined.Share) { cerrar(); c.compartir(v.title, v.url) }
     }
 }
@@ -423,7 +448,7 @@ fun Ajustes(nav: Nav) {
                 Renglon("Borrar el historial", "Lo visto y los videos a medio ver", Icons.Outlined.DeleteOutline) { nav.guardado.borrarVistos(); c.avisar("Historial borrado") }
                 RenglonPro(Modifier) { nav.ir(Pagina.Pro()) }
                 T("${BuildConfig.NOMBRE} ${BuildConfig.VERSION_NAME} · código ${Licencia.revendedor(c)?.codigo.orEmpty()}", 13.sp, Col.gris, m = Modifier.padding(14.dp))
-                T("Software libre (GPL-3). Usa NewPipe Extractor.", 12.sp, Col.gris, m = Modifier.padding(horizontal = 14.dp))
+                T("Motor propio de Scorpion TV. Usa YouTube.js y BgUtils.", 12.sp, Col.gris, m = Modifier.padding(horizontal = 14.dp))
             }
         }
     }

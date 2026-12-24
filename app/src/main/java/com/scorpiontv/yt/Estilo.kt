@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import androidx.compose.animation.core.animateFloat
 
 /** Los colores de la app, en oscuro y en claro. */
 object Col {
@@ -200,4 +201,24 @@ fun Context.avisar(t: String) = android.widget.Toast.makeText(this, t, android.w
 fun Context.compartir(titulo: String, enlace: String) {
     val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, "$titulo\n$enlace")
     runCatching { startActivity(android.content.Intent.createChooser(i, "Compartir").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+/**
+ * La primera vez que abre, mientras de fondo se arma la credencial de YouTube: logo con una animación de carga.
+ * Cuando está lista (o tarda demasiado), muestra la app y recién ahí carga las miniaturas.
+ */
+@Composable
+fun Preparando(dentro: @Composable () -> Unit) {
+    var paso by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(40_000); paso = true }
+    if (!com.scorpiontv.yt.motor.Credencial.preparando || paso) { dentro(); return }
+    val giro = androidx.compose.animation.core.rememberInfiniteTransition(label = "carga")
+    val latido by giro.animateFloat(0.9f, 1.08f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(700), androidx.compose.animation.core.RepeatMode.Reverse), label = "latido")
+    Box(Modifier.fillMaxSize().background(Col.fondo), Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            Box(Modifier.graphicsLayer { scaleX = latido; scaleY = latido }) { Logo(92.dp) }
+            CircularProgressIndicator(color = Marca.color, strokeWidth = 4.dp, modifier = Modifier.size(38.dp))
+            T("Preparando ${BuildConfig.NOMBRE}…", 16.sp, Col.gris)
+        }
+    }
 }

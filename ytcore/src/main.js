@@ -37,15 +37,53 @@ Platform.load({
 Log.setLevel(Log.Level.NONE);
 
 // ---------- sesión ----------
+// La app arma la credencial (BgUtils en un WebView) para el visitante de esta sesión y la pasa con 'sesion'.
+// Los videos se piden como el visor de Apple (VISIONOS) con la credencial del video: así YouTube no los corta.
+const S = { visitor: '', po: '' };
 let ytPromise = null;
 function yt() {
   if (!ytPromise) {
     ytPromise = Innertube.create({
       lang: 'es', location: 'PY', timezone: 'America/Asuncion',
-      retrieve_player: false, generate_session_locally: true, enable_session_cache: false
+      retrieve_player: false, generate_session_locally: !S.visitor, enable_session_cache: false,
+      visitor_data: S.visitor || undefined, po_token: S.po || undefined
     }).catch((e) => { ytPromise = null; throw e; });
   }
   return ytPromise;
+}
+
+/** Un visitante nuevo, pedido a YouTube (no inventado): para él se arma la credencial. */
+async function visitor() {
+  const y = await Innertube.create({ lang: 'es', location: 'PY', retrieve_player: false, generate_session_locally: false, enable_session_cache: false });
+  // Junto con el visitante, el desafío de BotGuard para armar su credencial.
+  const r = await y.getAttestationChallenge('ENGAGEMENT_TYPE_UNBOUND');
+  const bg = (r && r.bg_challenge) || {};
+  const url = (bg.interpreter_url && bg.interpreter_url.private_do_not_access_or_else_trusted_resource_url_wrapped_value) || '';
+  if (!url || !bg.program) throw new Error('YouTube no mandó el desafío');
+  return { visitor: y.session.context.client.visitorData || '', url: url.startsWith('//') ? 'https:' + url : url, program: bg.program, globalName: bg.global_name };
+}
+
+/** La app pasa el visitante y su credencial: desde acá se usan en todo. */
+async function sesion(arg) {
+  const a = JSON.parse(arg || '{}');
+  S.visitor = a.visitor || ''; S.po = a.po || '';
+  ytPromise = null;
+  await yt();
+  return { ok: true };
+}
+
+/** Pedido de un video: el texto puede ser el enlace solo o {url|id, pot} con la credencial del video. */
+function pedido(arg) {
+  const s = String(arg || '');
+  if (s.startsWith('{')) { const a = JSON.parse(s); return { ref: a.url || a.id || '', pot: a.pot || undefined }; }
+  return { ref: s, pot: undefined };
+}
+
+/** YouTube pidió "confirmá que no sos un robot": la app arma otra sesión y prueba de nuevo. */
+function revisar(ps) {
+  if (!ps || !ps.status || ps.status === 'OK') return;
+  if (ps.status === 'LOGIN_REQUIRED' && /bot/i.test(ps.reason || '')) throw new Error('ROBOT: ' + (ps.reason || ''));
+  throw new Error(ps.reason || ps.status);
 }
 
 // ---------- páginas siguientes ("más") ----------
@@ -218,19 +256,19 @@ async function channel(url) {
   return out;
 }
 
-async function stream(url) {
+async function stream(arg) {
   const y = await yt();
-  const id = idFrom(url);
-  const info = await y.getInfo(id, { client: 'IOS' });
-  const ps = info.playability_status;
-  if (ps && ps.status && ps.status !== 'OK') throw new Error(ps.reason || ps.status);
+  const p = pedido(arg);
+  const id = idFrom(p.ref);
+  const info = await y.getInfo(id, { client: 'VISIONOS', po_token: p.pot });
+  revisar(info.playability_status);
   const bi = info.basic_info || {};
   const sd = info.streaming_data || {};
   const fmts = sd.adaptive_formats || [];
   const codec = (m) => { const x = /codecs="([^"]+)"/.exec(m || ''); return x ? x[1] : ''; };
   const mime = (m) => String(m || '').split(';')[0];
   const owner = info.secondary_info && info.secondary_info.owner && info.secondary_info.owner.author;
-  // En vivo: el cliente IOS no da el enlace HLS; el de ANDROID sí (sin pasos extra).
+  // En vivo: VISIONOS ya trae el HLS; si faltara, el de ANDROID.
   let hls = sd.hls_manifest_url || '';
   if (bi.is_live && !hls) {
     try {
@@ -241,7 +279,8 @@ async function stream(url) {
   }
   return {
     id: bi.id || id,
-    title: bi.title || '',
+    // Título y descripción en español (como en la lista): los de primary/secondary vienen traducidos; bi trae el original.
+    title: txt(info.primary_info && info.primary_info.title) || bi.title || '',
     channel: bi.author || (bi.channel && bi.channel.name) || '',
     channelUrl: channelUrl(bi.channel_id || (bi.channel && bi.channel.id)),
     channelAvatar: best(owner && owner.thumbnails, 88),
@@ -249,7 +288,7 @@ async function stream(url) {
     duration: bi.duration || 0,
     live: !!bi.is_live,
     thumb: best(bi.thumbnail, 720),
-    description: String(bi.short_description || '').slice(0, 1500),
+    description: String(txt(info.secondary_info && info.secondary_info.description) || bi.short_description || '').slice(0, 1500),
     hls,
     dash: sd.dash_manifest_url || '',
     muxed: (sd.formats || []).filter((f) => f.url).map((f) => ({ url: f.url, height: f.height || 0, mime: mime(f.mime_type) })),
@@ -420,11 +459,12 @@ async function mlyrics(id) {
 }
 
 /** El audio de una canción (solo el sonido, MP4/AAC). */
-async function maudio(id) {
+async function maudio(arg) {
   const y = await yt();
-  const info = await y.getBasicInfo(id, { client: 'IOS' });
-  const ps = info.playability_status;
-  if (ps && ps.status && ps.status !== 'OK') throw new Error(ps.reason || ps.status);
+  const p = pedido(arg);
+  const id = p.ref;
+  const info = await y.getBasicInfo(id, { client: 'VISIONOS', po_token: p.pot });
+  revisar(info.playability_status);
   const fmts = ((info.streaming_data && info.streaming_data.adaptive_formats) || []).filter((f) => f.has_audio && !f.has_video && f.url);
   const mp4 = fmts.filter((f) => /mp4/.test(f.mime_type || ''));
   const list = (mp4.length ? mp4 : fmts).map((f) => ({ url: f.url, bitrate: f.average_bitrate || f.bitrate || 0, mime: String(f.mime_type || '').split(';')[0] }))
@@ -457,7 +497,7 @@ function sha1(str) {
 // ---------- entrada desde Play Pro ----------
 const api = {
   home, search, more, channel, stream,
-  mhome, msearch, msongs, mmore, mradio, mplaylist, malbum, martist, mlyrics, maudio,
+  mhome, msearch, msongs, mmore, mradio, mplaylist, malbum, martist, mlyrics, maudio, visitor, sesion,
   version: async () => ({ engine: 'youtubei.js', version: '18.3.0' }) };
 globalThis.__yt = function (method, arg, cb) {
   const fn = api[method];

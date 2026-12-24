@@ -3,6 +3,7 @@ package com.scorpiontv.yt
 import android.view.KeyEvent.*
 import androidx.compose.runtime.MutableState
 import com.scorpiontv.yt.musica.*
+import com.scorpiontv.yt.motor.YtJs
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assume

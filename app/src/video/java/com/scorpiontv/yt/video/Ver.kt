@@ -28,7 +28,12 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.Downloading
+import androidx.compose.material.icons.filled.DownloadDone
+import com.scorpiontv.yt.motor.DescargasVideo
 import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
@@ -204,6 +209,8 @@ private fun Detalles(nav: Nav) {
     val v = r.item ?: return
     val s = r.datos
     val cambios = YtStore.cambios.intValue
+    var elegirCalidad by remember(v.url) { mutableStateOf(false) }
+    val descFase = com.scorpiontv.yt.motor.Descargas.fase(v.id)
     val canal = s?.channelUrl?.ifBlank { null } ?: v.channelUrl
     val sigue = remember(canal, cambios) { nav.guardado.isFollowing(canal) }
     val gusta = remember(v.url, cambios) { nav.guardado.esta("gusta", v.url) }
@@ -230,11 +237,24 @@ private fun Detalles(nav: Nav) {
                 item { Pastilla("Me gusta", if (gusta) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp) { nav.guardado.alternar("gusta", completo(v, nav)) } }
                 item { Pastilla(if (guardado) "Guardado" else "Guardar", if (guardado) Icons.AutoMirrored.Outlined.PlaylistAddCheck else Icons.AutoMirrored.Outlined.PlaylistAdd) { nav.guardado.alternar("despues", completo(v, nav)) } }
                 item { Pastilla("Compartir", Icons.Outlined.Share) { c.compartir(s?.title ?: v.title, v.url) } }
+                if (!v.live) item {
+                    when (descFase) {
+                        com.scorpiontv.yt.motor.Descargas.Fase.LISTO -> Pastilla("Descargado", Icons.Filled.DownloadDone, activa = true) { com.scorpiontv.yt.motor.Descargas.borrar(c, v.id); c.avisar("Quitado de descargas") }
+                        com.scorpiontv.yt.motor.Descargas.Fase.BAJANDO, com.scorpiontv.yt.motor.Descargas.Fase.EN_COLA -> Pastilla("Descargando…", Icons.Outlined.Downloading) {}
+                        else -> Pastilla("Descargar", Icons.Outlined.DownloadForOffline) { elegirCalidad = true }
+                    }
+                }
             }
         }
         val otros = s?.related.orEmpty().filter { it.isVideo }
         items(otros, key = { it.url }) { RenglonVideo(nav, it) }
         if (s == null && r.error == null) item("cargando") { Cargando() }
+    }
+    if (elegirCalidad) Hoja("Descargar video", { elegirCalidad = false }) {
+        val f = remember { FocusRequester() }
+        PedirFoco(f, Unit)
+        Renglon("Calidad normal", "Ocupa poco · para ver sin internet", Icons.Outlined.DownloadForOffline, m = Modifier.focusRequester(f)) { elegirCalidad = false; DescargasVideo.bajar(c, completo(v, nav), DescargasVideo.NORMAL); c.avisar("Descargando…") }
+        Renglon("Calidad alta", "Se ve mejor, ocupa más espacio", Icons.Outlined.DownloadForOffline) { elegirCalidad = false; DescargasVideo.bajar(c, completo(v, nav), DescargasVideo.ALTA); c.avisar("Descargando…") }
     }
 }
 
@@ -360,13 +380,14 @@ private fun Tecla(t: String, que: String) = Row(verticalAlignment = Alignment.Ce
 private fun Opciones(nav: Nav, cerrar: () -> Unit) {
     val tele = LocalTele.current
     val r = nav.repro
+    val c = LocalContext.current
     val v = r.item ?: return
     val s = r.datos
     var parte by remember { mutableStateOf("") }
     val f = remember { FocusRequester() }
     PedirFoco(f, parte)
     val cambios = YtStore.cambios.intValue
-    Hoja(when (parte) { "calidad" -> "Calidad"; "subs" -> "Subtítulos"; else -> "Opciones" }, { if (parte.isEmpty()) cerrar() else parte = "" }) {
+    Hoja(when (parte) { "calidad" -> "Calidad"; "subs" -> "Subtítulos"; "audio" -> "Idioma del audio"; "descargar" -> "Descargar video"; else -> "Opciones" }, { if (parte.isEmpty()) cerrar() else parte = "" }) {
         LazyColumn {
             when (parte) {
                 "calidad" -> {
@@ -377,6 +398,14 @@ private fun Opciones(nav: Nav, cerrar: () -> Unit) {
                 "subs" -> {
                     item { Renglon("Sin subtítulos", marcado = r.subtitulo == null, m = Modifier.focusRequester(f)) { r.elegir(sub = null); cerrar() } }
                     items(s?.let { YtMedia.subtitleOptions(it) }.orEmpty()) { t -> Renglon(t.name + if (t.auto) " (automáticos)" else "", marcado = r.subtitulo == t) { r.elegir(sub = t); cerrar() } }
+                }
+                "audio" -> {
+                    item { Renglon("Automático", marcado = r.audioIdioma.isBlank(), m = Modifier.focusRequester(f)) { r.elegir(audio = ""); cerrar() } }
+                    items(s?.let { YtMedia.audioIdiomas(it) }.orEmpty()) { a -> Renglon(a.nombre + if (a.original) " (original)" else "", marcado = r.audioIdioma == a.lang) { r.elegir(audio = a.lang); cerrar() } }
+                }
+                "descargar" -> {
+                    item { Renglon("Calidad normal", "Ocupa poco · para ver sin internet", Icons.Outlined.DownloadForOffline, m = Modifier.focusRequester(f)) { DescargasVideo.bajar(c, completo(v, nav), DescargasVideo.NORMAL); c.avisar("Descargando…"); cerrar() } }
+                    item { Renglon("Calidad alta", "Se ve mejor, ocupa más espacio", Icons.Outlined.DownloadForOffline) { DescargasVideo.bajar(c, completo(v, nav), DescargasVideo.ALTA); c.avisar("Descargando…"); cerrar() } }
                 }
                 else -> {
                     if (tele) {
@@ -390,6 +419,15 @@ private fun Opciones(nav: Nav, cerrar: () -> Unit) {
                     if (s != null && !s.live) {
                         item { Renglon("Calidad", nombreCalidad(r.calidad), Icons.Outlined.HighQuality, m = if (tele) Modifier else Modifier.focusRequester(f)) { parte = "calidad" } }
                         if (s.subs.isNotEmpty()) item { Renglon("Subtítulos", r.subtitulo?.name ?: "Apagados", Icons.Outlined.ClosedCaption) { parte = "subs" } }
+                        val idiomas = YtMedia.audioIdiomas(s)
+                        if (idiomas.isNotEmpty()) item { Renglon("Idioma del audio", idiomas.firstOrNull { it.lang == r.audioIdioma }?.nombre ?: "Automático", Icons.Outlined.Translate) { parte = "audio" } }
+                        item {
+                            when (com.scorpiontv.yt.motor.Descargas.fase(v.id)) {
+                                com.scorpiontv.yt.motor.Descargas.Fase.LISTO -> Renglon("Quitar descarga", "Ya lo tenés sin internet", Icons.Filled.DownloadDone) { com.scorpiontv.yt.motor.Descargas.borrar(c, v.id); c.avisar("Quitado de descargas"); cerrar() }
+                                com.scorpiontv.yt.motor.Descargas.Fase.BAJANDO, com.scorpiontv.yt.motor.Descargas.Fase.EN_COLA -> Renglon("Descargando…", "Esperá un momento", Icons.Outlined.Downloading) {}
+                                else -> Renglon("Descargar", "Para ver sin internet", Icons.Outlined.DownloadForOffline) { parte = "descargar" }
+                            }
+                        }
                     }
                 }
             }

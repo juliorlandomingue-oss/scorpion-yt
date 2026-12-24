@@ -3,6 +3,7 @@ package com.scorpiontv.yt.motor
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -43,23 +44,46 @@ data class YtStream(
 
 class YtException(message: String) : Exception(message)
 
-/** Pide al motor ([Yt]) fuera del hilo principal y convierte lo que devuelve. */
+/** Pide al motor propio (YouTube.js en QuickJS, [YtJs]) y convierte lo que devuelve. */
 object YtClient {
-    private suspend fun call(@Suppress("UNUSED_PARAMETER") c: Context, method: String, arg: String? = null): JSONObject = withContext(Dispatchers.IO) {
-        try {
-            when (method) {
-                "search" -> Yt.search(arg.orEmpty())
-                "more" -> Yt.more(arg.orEmpty())
-                "channel" -> Yt.channel(arg.orEmpty())
-                "stream" -> Yt.stream(arg.orEmpty())
-                else -> Yt.home()
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
-            throw YtException(friendly(e.message ?: e.javaClass.simpleName))
+    /** El motor tal cual: {ok, data|error}. */
+    suspend fun motor(c: Context, method: String, arg: String? = null): JSONObject {
+        val o = try { JSONObject(YtJs.call(c, method, arg)) } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+            throw YtException("YouTube tardó demasiado en responder (timeout).")
         }
+        if (!o.optBoolean("ok")) throw YtException(o.optString("error"))
+        return o.optJSONObject("data") ?: JSONObject()
+    }
+
+    private suspend fun call(c: Context, method: String, arg: String? = null): JSONObject = try { motor(c, method, arg) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { throw YtException(friendly(e.message ?: e.javaClass.simpleName)) }
+
+    /**
+     * Pedido de un video o canción con la credencial ([Credencial]). Si YouTube marca la sesión como robot, se arma
+     * otra (hasta 3 veces). Si la credencial no se puede armar (equipo sin WebView), se pide sin ella.
+     */
+    suspend fun conCredencial(c: Context, method: String, id: String, ref: String): JSONObject {
+        var ultimo: Throwable? = null
+        for (intento in 0 until 3) {
+            val pot = try {
+                Credencial.preparar(c) { m, a -> motor(c, m, a) }
+                Credencial.firmar(id)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
+                android.util.Log.w("YtClient", "sin credencial: ${e.message}"); null
+            }
+            try {
+                return motor(c, method, if (pot == null) ref else JSONObject().put("url", ref).put("id", id).put("pot", pot).toString())
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
+                ultimo = e
+                if (e.message?.startsWith("ROBOT") == true) { Credencial.olvidar(); continue }
+                break
+            }
+        }
+        throw YtException(friendly(ultimo?.message ?: "error"))
     }
 
     private fun friendly(e: String): String = when {
+        e.startsWith("ROBOT") -> "YouTube pidió confirmar que no sos un robot. Probá de nuevo en un rato."
         e.contains("Sign in", true) || e.contains("age", true) -> "Este video pide iniciar sesión (edad o privado)."
         e.contains("unavailable", true) || e.contains("not available", true) -> "Este video no está disponible."
         e.contains("reCaptcha", true) -> "YouTube está frenando los pedidos. Esperá un rato y probá de nuevo."
@@ -76,8 +100,31 @@ object YtClient {
         return YtChannel(o.optString("name"), o.optString("avatar"), o.optString("banner"), o.optLong("subscribers", -1), list(o))
     }
 
-    suspend fun stream(c: Context, url: String): YtStream {
-        val o = call(c, "stream", url)
+    // ---------- Precarga: el video marcado en la lista se prepara de antemano, así al apretarlo arranca enseguida ----------
+    private val listos = java.util.concurrent.ConcurrentHashMap<String, Pair<YtStream, Long>>()
+    private val alcance = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private var precarga: kotlinx.coroutines.Job? = null
+
+    /** Se llama al marcar un video (o con el siguiente que va a sonar). Espera un poquito por si se sigue moviendo. */
+    fun precargar(c: Context, url: String, espera: Long = 700) {
+        val k = url
+        listos[k]?.let { if (System.currentTimeMillis() - it.second < 20 * 60_000L) return }
+        precarga?.cancel()
+        val app = c.applicationContext
+        precarga = alcance.launch {
+            kotlinx.coroutines.delay(espera)
+            try {
+                listos[k] = stream(app, url, usarListo = false) to System.currentTimeMillis()
+                if (listos.size > 12) listos.entries.minByOrNull { it.value.second }?.let { listos.remove(it.key) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) { }
+        }
+    }
+
+    /** `usarListo`: si ya se precargó (hace menos de 20 min), se usa eso. En los reintentos se pide de nuevo. */
+    suspend fun stream(c: Context, url: String, usarListo: Boolean = false): YtStream {
+        if (usarListo) listos.remove(url)?.let { (s, at) -> if (System.currentTimeMillis() - at < 20 * 60_000L) return s }
+        val id = Regex("[?&]v=([\\w-]{6,})").find(url)?.groupValues?.get(1) ?: Regex("/(?:shorts|live|embed)/([\\w-]{6,})").find(url)?.groupValues?.get(1) ?: url
+        val o = conCredencial(c, "stream", id, url)
         fun <T> arr(name: String, f: (JSONObject) -> T): List<T> = o.optJSONArray(name)?.let { a -> (0 until a.length()).map { f(a.getJSONObject(it)) } } ?: emptyList()
         return YtStream(
             o.optString("title"), o.optString("channel"), o.optString("channelUrl"), o.optString("channelAvatar"),

@@ -137,6 +137,11 @@ fun Principal() {
     val c = LocalContext.current.applicationContext
     val alcance = rememberCoroutineScope()
     val nav = remember { Nav(c, alcance, Repro(c, alcance)) }
+    LaunchedEffect(Unit) {
+        com.scorpiontv.yt.motor.Descargas.iniciar(c)
+        // Sin internet: abre directo las descargas (si hay).
+        if (!com.scorpiontv.yt.motor.Red.hay(c) && com.scorpiontv.yt.motor.Descargas.lista("video").isNotEmpty()) { nav.sitio = "tu"; nav.ir(Pagina.Lista("descargas", "Descargas")) }
+    }
     DisposableEffect(Unit) { onDispose { nav.repro.soltar() } }
     // Al irse de la app se pausa (en la ventanita sigue, porque todavía se ve).
     LifecycleStartEffect(Unit) { onStopOrDispose { nav.repro.pausar() } }

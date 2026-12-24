@@ -9,8 +9,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -91,7 +93,10 @@ object YtMedia {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
-    private val http = OkHttpDataSource.Factory(client)
+    // Con la credencial, YouTube deja bajar el video entero solo si el pedido dice venir de un navegador
+    // (el mismo con el que se armó la credencial); con el nombre de OkHttp corta después del primer pedazo.
+    const val NAVEGADOR = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36(KHTML, like Gecko)"
+    private val http = OkHttpDataSource.Factory(client).setUserAgent(NAVEGADOR)
 
     /** googlevideo.com en partes; lo demás (subtítulos, HLS de vivos), normal. */
     val factory = DataSource.Factory { RoutingDataSource(http.createDataSource(), ChunkedDataSource(http)) }
@@ -125,8 +130,8 @@ object YtMedia {
         return q.firstOrNull { it <= limit } ?: q.last()
     }
 
-    /** Lo que suena: video + audio por separado (como manda YouTube), o el vivo por HLS. */
-    fun source(s: YtStream, wantedHeight: Int, subtitle: YtStream.Sub?): MediaSource {
+    /** Lo que suena: video + audio por separado (como manda YouTube), o el vivo por HLS. `audioLang` vacío = automático. */
+    fun source(s: YtStream, wantedHeight: Int, subtitle: YtStream.Sub?, audioLang: String = ""): MediaSource {
         if (s.live && s.hls.isNotBlank()) {
             return HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.hls))
         }
@@ -140,9 +145,10 @@ object YtMedia {
         val mf = DefaultMediaSourceFactory(factory)
         val h = pickHeight(s, wantedHeight)
         val video = s.video.filter { playableVideo(it) && it.height == h }.maxByOrNull { it.bitrate }
-        val audio = s.audio.filter { it.mime.contains("mp4") || it.mime.contains("m4a") }.let { a ->
-            a.filter { it.original }.ifEmpty { a.filter { it.lang.startsWith("es") } }.ifEmpty { a }
-        }.maxByOrNull { it.bitrate } ?: s.audio.maxByOrNull { it.bitrate }
+        val pistas = s.audio.filter { it.mime.contains("mp4") || it.mime.contains("m4a") }
+        val audio = (if (audioLang.isNotBlank()) pistas.filter { it.lang == audioLang }.ifEmpty { pistas }
+            else pistas.filter { it.lang.startsWith("es") }.ifEmpty { pistas.filter { it.original } }.ifEmpty { pistas })
+            .maxByOrNull { it.bitrate } ?: s.audio.maxByOrNull { it.bitrate }
         if (video == null || audio == null) {
             val muxed = s.muxed.maxByOrNull { it.height } ?: throw YtException("Este video no tiene una calidad que se pueda ver en el equipo.")
             return mf.createMediaSource(MediaItem.Builder().setUri(muxed.url).setSubtitleConfigurations(subs).build())
@@ -150,6 +156,15 @@ object YtMedia {
         val v = mf.createMediaSource(MediaItem.Builder().setUri(video.url).setMimeType(MimeTypes.VIDEO_MP4).setSubtitleConfigurations(subs).build())
         val a = mf.createMediaSource(MediaItem.Builder().setUri(audio.url).setMimeType(MimeTypes.AUDIO_MP4).build())
         return MergingMediaSource(true, v, a)
+    }
+
+    /** Un video descargado: se reproduce desde el archivo del equipo, sin conexión. */
+    fun localSource(file: java.io.File, subtitle: YtStream.Sub? = null): MediaSource {
+        val subs = listOfNotNull(subtitle?.let {
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(it.url)).setMimeType(subMime(it)).setLanguage(it.lang).setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
+        })
+        return ProgressiveMediaSource.Factory(FileDataSource.Factory())
+            .createMediaSource(MediaItem.Builder().setUri(Uri.fromFile(file)).setSubtitleConfigurations(subs).build())
     }
 
     private fun subMime(s: YtStream.Sub): String = when {
@@ -162,4 +177,31 @@ object YtMedia {
     fun subtitleOptions(s: YtStream): List<YtStream.Sub> =
         s.subs.groupBy { it.lang + it.auto }.values.map { g -> g.firstOrNull { it.mime.contains("vtt") } ?: g.first() }
             .sortedWith(compareBy({ it.auto }, { !it.lang.startsWith("es") }))
+
+    /** Un idioma de audio para el menú. */
+    data class AudioIdioma(val lang: String, val nombre: String, val original: Boolean)
+
+    /** Idiomas de audio que se pueden elegir (uno por idioma). Vacío si hay uno solo: ahí no hace falta el menú. */
+    fun audioIdiomas(s: YtStream): List<AudioIdioma> {
+        val porLang = s.audio.filter { it.mime.contains("mp4") || it.mime.contains("m4a") }.groupBy { it.lang }
+        if (porLang.size < 2) return emptyList()
+        return porLang.map { (lang, list) -> AudioIdioma(lang, nombreIdioma(lang), list.any { it.original }) }
+            .sortedWith(compareBy({ !it.original }, { !it.lang.startsWith("es") }, { it.nombre }))
+    }
+
+    /** Nombre del idioma en español a partir del código de YouTube (es, en, es-419, pt-BR...). */
+    private fun nombreIdioma(code: String): String {
+        val base = code.lowercase().substringBefore("-")
+        val region = code.substringAfter("-", "").uppercase()
+        val n = when (base) {
+            "es" -> "Español"; "en" -> "Inglés"; "pt" -> "Portugués"; "fr" -> "Francés"; "de" -> "Alemán"
+            "it" -> "Italiano"; "ja" -> "Japonés"; "ko" -> "Coreano"; "zh" -> "Chino"; "ru" -> "Ruso"
+            "hi" -> "Hindi"; "ar" -> "Árabe"; "tr" -> "Turco"; "id" -> "Indonesio"; "pl" -> "Polaco"; "" -> "Predeterminado"; else -> code
+        }
+        val r = when (region) {
+            "419" -> "Latinoamérica"; "US" -> "EE.UU."; "ES" -> "España"; "BR" -> "Brasil"; "MX" -> "México"
+            "GB" -> "Reino Unido"; "PT" -> "Portugal"; else -> region
+        }
+        return if (r.isNotBlank() && base.isNotBlank()) "$n ($r)" else n
+    }
 }

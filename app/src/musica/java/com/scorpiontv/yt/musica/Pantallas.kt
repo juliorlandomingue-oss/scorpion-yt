@@ -20,6 +20,12 @@ import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.Downloading
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
+import com.scorpiontv.yt.motor.Descargas
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
@@ -28,6 +34,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -90,6 +97,11 @@ fun FilaCancion(nav: Nav, s: Song, m: Modifier = Modifier, numero: Int? = null, 
                 T(s.title, 16.sp, if (suena) Marca.color else Col.texto, FontWeight.SemiBold, lineas = 1)
                 T(listOf(s.artist, MusicApi.duration(s.duration)).filter { it.isNotBlank() }.joinToString(" · "), 13.sp, Col.gris, lineas = 1)
             }
+        }
+        val prog = Descargas.progreso[s.id]
+        when {
+            Descargas.estaListo(s.id) -> Icon(Icons.Filled.DownloadDone, "Descargada", Modifier.size(18.dp).padding(end = 2.dp), tint = Col.gris)
+            prog != null -> CircularProgressIndicator(progress = { prog.coerceIn(0.03f, 1f) }, modifier = Modifier.size(18.dp), color = Marca.color, strokeWidth = 2.dp)
         }
         BotonIcono(Icons.Filled.MoreVert, "Opciones", 20.dp) { nav.menuLista = lista; nav.menu = s }
     }
@@ -245,12 +257,13 @@ private fun ListaBusqueda(nav: Nav, b: Busqueda, titulo: String) {
 
 private val ROSA = Brush.linearGradient(listOf(Color(0xFFFF5FA2), Color(0xFF8E1BD0)))
 private val AZUL = Brush.linearGradient(listOf(Color(0xFF4F8BFF), Color(0xFF1B2A6B)))
+private val VERDE = Brush.linearGradient(listOf(Color(0xFF17C27B), Color(0xFF0C6B46)))
 
 @Composable
 private fun TapaPropia(id: String, foto: String, lado: Dp, forma: Dp) {
     if (foto.isNotBlank()) Foto(agrandar(foto), Modifier.size(lado), RoundedCornerShape(forma))
-    else Box(Modifier.size(lado).clip(RoundedCornerShape(forma)).background(if (id == "historial") AZUL else ROSA), Alignment.Center) {
-        Icon(when (id) { "gusta" -> Icons.Filled.Favorite; "historial" -> Icons.Filled.History; else -> Icons.Filled.MusicNote }, null, Modifier.size(lado * .45f), tint = Color.White)
+    else Box(Modifier.size(lado).clip(RoundedCornerShape(forma)).background(when (id) { "historial" -> AZUL; "descargas" -> VERDE; else -> ROSA }), Alignment.Center) {
+        Icon(when (id) { "gusta" -> Icons.Filled.Favorite; "historial" -> Icons.Filled.History; "descargas" -> Icons.Filled.DownloadDone; else -> Icons.Filled.MusicNote }, null, Modifier.size(lado * .45f), tint = Color.White)
     }
 }
 
@@ -266,10 +279,11 @@ fun Coleccion(nav: Nav, p: Pagina) {
     LaunchedEffect(carga) { carga?.empezar() }
     val ficha = (p as? Pagina.Album)?.t ?: (p as? Pagina.Lista)?.t
     val v = MusicStore.version.intValue
-    val d: MCollection? = if (mia == null) carga?.dato else remember(v, mia) {
+    val d: MCollection? = if (mia == null) carga?.dato else remember(v, mia, Descargas.listos.size) {
         when (mia) {
             "gusta" -> MCollection("Me gusta", "Tus canciones favoritas", "", nav.guardado.liked())
             "historial" -> MCollection("Historial", "Lo último que escuchaste", "", nav.guardado.history())
+            "descargas" -> MCollection("Descargas", "Lo que guardaste sin conexión", "", DescargasMusica.canciones())
             else -> nav.guardado.lists().firstOrNull { it.id == mia }?.let { MCollection(it.name, "Tu lista", it.songs.firstOrNull()?.thumb.orEmpty(), it.songs) }
         }
     }
@@ -286,6 +300,13 @@ fun Coleccion(nav: Nav, p: Pagina) {
             }
             if (propia) { BotonIcono(Icons.Outlined.Edit, "Cambiar nombre", 21.dp) { nombrar = true }; BotonIcono(Icons.Outlined.DeleteOutline, "Borrar lista", 22.dp) { borrar = true } }
             if (mia == "historial" && canciones.isNotEmpty()) BotonIcono(Icons.Outlined.DeleteOutline, "Borrar historial", 22.dp) { borrar = true }
+            if (canciones.isNotEmpty()) {
+                if (mia == "descargas") BotonIcono(Icons.Outlined.DeleteSweep, "Borrar todas las descargas", 22.dp) { Descargas.listos.filter { it.tipo == "musica" }.forEach { Descargas.borrar(c, it.id) } }
+                else {
+                    val faltan = canciones.any { !Descargas.estaListo(it.id) }
+                    if (faltan) BotonIcono(Icons.Outlined.DownloadForOffline, "Descargar todo", 23.dp) { DescargasMusica.bajarVarias(c, canciones); c.avisar("Descargando ${canciones.size}…") }
+                }
+            }
         }
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -305,7 +326,7 @@ fun Coleccion(nav: Nav, p: Pagina) {
             }
         }
         if (d == null) item("cargando") { if (carga?.error != null) Falla(carga.error!!) { carga.empezar() } else if (carga != null) Cargando() }
-        else if (canciones.isEmpty()) item("vacio") { Vacio("No hay canciones", when { mia == "gusta" -> "Tocá Me gusta en una canción y queda guardada acá."; mia == "historial" -> "Lo que escuches va a aparecer acá."; propia -> "Agregá canciones desde los tres puntitos de cada una."; else -> "Esta lista está vacía." }) }
+        else if (canciones.isEmpty()) item("vacio") { Vacio("No hay canciones", when { mia == "gusta" -> "Tocá Me gusta en una canción y queda guardada acá."; mia == "historial" -> "Lo que escuches va a aparecer acá."; mia == "descargas" -> "Tocá los tres puntitos de una canción y elegí Descargar. Acá quedan para escuchar sin internet."; propia -> "Agregá canciones desde los tres puntitos de cada una."; else -> "Esta lista está vacía." }) }
         else canciones(nav, canciones, titulo, tele, p is Pagina.Album, if (propia) mia else null)
     }
     if (nombrar && mia != null) PedirNombre("Cambiar nombre", titulo, { nombrar = false }) { nav.guardado.renameList(mia, it); nombrar = false }
@@ -370,6 +391,7 @@ fun Biblioteca(nav: Nav) {
         item { Encabezado(nav, "Biblioteca", false) { Pastilla("Nueva lista", Icons.Outlined.Add) { nueva = true }; if (!tele) BotonIcono(Icons.Outlined.Settings, "Ajustes") { nav.ir(Pagina.Ajustes()) } } }
         item { fila("gusta", "Me gusta", cantidad(gusta), "") { nav.ir(Pagina.Mia("gusta")) } }
         item { fila("historial", "Historial", "Lo último que escuchaste", "") { nav.ir(Pagina.Mia("historial")) } }
+        item { fila("descargas", "Descargas", "Para escuchar sin internet", "") { nav.ir(Pagina.Mia("descargas")) } }
         items(listas, key = { it.id }) { l -> fila(l.id, l.name, "Lista · " + cantidad(l.songs.size), l.songs.firstOrNull()?.thumb.orEmpty()) { nav.ir(Pagina.Mia(l.id)) } }
         item { Column { FilaTarjetas(nav, "Artistas que seguís", artistas) } }
     }
@@ -402,6 +424,13 @@ fun MenuCancion(nav: Nav, s: Song) {
             item { Renglon("Escuchar después de esta", icono = Icons.AutoMirrored.Outlined.PlaylistPlay, m = Modifier.focusRequester(f)) { MusicHub.playNext(c, s); c.avisar("Va después de la que suena"); cerrar() } }
             item { Renglon("Agregar a la cola", icono = Icons.AutoMirrored.Outlined.QueueMusic) { MusicHub.addToQueue(c, s); c.avisar("Agregada al final"); cerrar() } }
             item { Renglon("Radio de esta canción", "Música parecida, sin fin", Icons.Outlined.Radio) { MusicHub.radio(c, s); cerrar() } }
+            item {
+                when (Descargas.fase(s.id)) {
+                    Descargas.Fase.LISTO -> Renglon("Quitar descarga", "Ya la tenés sin conexión", Icons.Outlined.DeleteOutline) { Descargas.borrar(c, s.id); cerrar() }
+                    Descargas.Fase.BAJANDO, Descargas.Fase.EN_COLA -> Renglon("Descargando…", icono = Icons.Outlined.Downloading) {}
+                    else -> Renglon("Descargar", "Para escuchar sin conexión", Icons.Outlined.DownloadForOffline) { DescargasMusica.bajar(c, s); c.avisar("Descargando…"); cerrar() }
+                }
+            }
             item { Renglon(if (gusta) "Quitar Me gusta" else "Me gusta", icono = if (gusta) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp) { MusicHub.toggleLike(c, s); cerrar() } }
             item { Renglon("Guardar en una lista", icono = Icons.AutoMirrored.Outlined.PlaylistAdd) { cerrar(); nav.agregar = s } }
             nav.menuLista?.let { l -> item { Renglon("Quitar de esta lista", icono = Icons.Outlined.DeleteOutline) { nav.guardado.removeFromList(l, s.id); cerrar() } } }
@@ -450,7 +479,7 @@ fun Ajustes(nav: Nav) {
                 Renglon("Apagar sola", textoDormir(), Icons.Outlined.Bedtime) { dormir = true }
                 Renglon("Pasarme a Play Pro", if (Licencia.abierta) "Sin límite en este equipo" else if (Licencia.dias == 1) "Te queda 1 día gratis" else "Te quedan ${Licencia.dias} días gratis", Icons.Outlined.WorkspacePremium) { nav.ir(Pagina.Pro()) }
                 T("${BuildConfig.NOMBRE} ${BuildConfig.VERSION_NAME} · código ${Licencia.revendedor(c)?.codigo.orEmpty()}", 13.sp, Col.gris, m = Modifier.padding(14.dp))
-                T("Software libre (GPL-3). Usa NewPipe Extractor, YouTube.js y las letras de LRCLIB.", 12.sp, Col.gris, m = Modifier.padding(horizontal = 14.dp))
+                T("Motor propio de Scorpion TV. Usa YouTube.js, BgUtils y las letras de LRCLIB.", 12.sp, Col.gris, m = Modifier.padding(horizontal = 14.dp))
             }
         }
     }

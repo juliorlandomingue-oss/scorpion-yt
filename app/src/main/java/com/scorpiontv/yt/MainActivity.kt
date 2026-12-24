@@ -37,7 +37,8 @@ class MainActivity : ComponentActivity() {
         Col.cargar(this)
         Ventana.pedido = intent
         val tele = esTele(this)
-        setContent { Tema(tele) { Puerta { Contenido() }; AvisoNueva() } }
+        com.scorpiontv.yt.motor.Credencial.calentar(this)
+        setContent { Tema(tele) { Puerta { Preparando { Contenido() } }; AvisoNueva() } }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); Ventana.pedido = intent }

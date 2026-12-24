@@ -69,7 +69,18 @@ object MusicSource {
 
     fun forget(id: String) { cache.remove(id) }
 
+    /** La que sigue se deja con su enlace listo mientras suena esta: el cambio de canción no tiene pausa. */
+    fun preparar(c: Context, id: String) {
+        if (id.isBlank() || cache.containsKey(id)) return
+        val app = c.applicationContext
+        Thread { runCatching { resolve(app, id) } }.start()
+    }
+
     private fun resolve(c: Context, id: String): String {
+        // Descargada: suena del equipo, sin conexión ni datos. Atada a la licencia.
+        com.scorpiontv.yt.motor.Descargas.archivoListo(id)?.let {
+            if (com.scorpiontv.yt.Licencia.estado != com.scorpiontv.yt.Licencia.Estado.VENCIDA) return Uri.fromFile(it).toString()
+        }
         cache[id]?.let { (url, at) -> if (System.currentTimeMillis() - at < 4 * 3600_000L) return url }
         val list = runBlocking { MusicApi.audio(c, id) }
         val hq = MusicStore(c).highQuality
@@ -79,7 +90,21 @@ object MusicSource {
         return pick.url
     }
 
-    fun factory(c: Context): DataSource.Factory = ResolvingDataSource.Factory(YtMedia.factory) { spec ->
+    // Las descargadas salen como "file://": esas las lee FileDataSource; las de internet, el de siempre (googlevideo por partes).
+    private val base = DataSource.Factory {
+        val archivo = androidx.media3.datasource.FileDataSource(); val red = YtMedia.factory.createDataSource()
+        object : DataSource {
+            private var act: DataSource = red
+            override fun open(d: androidx.media3.datasource.DataSpec): Long { act = if (d.uri.scheme == "file") archivo else red; return act.open(d) }
+            override fun read(b: ByteArray, o: Int, l: Int) = act.read(b, o, l)
+            override fun addTransferListener(t: androidx.media3.datasource.TransferListener) { archivo.addTransferListener(t); red.addTransferListener(t) }
+            override fun getUri() = act.uri
+            override fun getResponseHeaders() = act.responseHeaders
+            override fun close() = act.close()
+        }
+    }
+
+    fun factory(c: Context): DataSource.Factory = ResolvingDataSource.Factory(base) { spec ->
         if (spec.uri.scheme != "ytm") spec
         else spec.withUri(Uri.parse(resolve(c.applicationContext, spec.uri.lastPathSegment.orEmpty())))
     }
@@ -107,6 +132,10 @@ class MusicService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val player = ExoPlayer.Builder(this)
+            // La canción entera se baja por delante (hasta 10 min, ~10 MB): un corte de internet no frena la música.
+            // Arranca con 1,5 s; si se vació, espera 4 s antes de seguir para no cortar de nuevo enseguida.
+            .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(90_000, 600_000, 1_500, 4_000)
+                .setPrioritizeTimeOverSizeThresholds(true).build())
             .setMediaSourceFactory(DefaultMediaSourceFactory(MusicSource.factory(this)))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
@@ -214,6 +243,7 @@ class MusicService : MediaSessionService() {
                 player.pause()
             }
             topUpRadio(player)
+            prepararSiguiente(player)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) sanoDesde = System.currentTimeMillis() }
@@ -239,6 +269,8 @@ class MusicService : MediaSessionService() {
             if (retries < (if (insistir) 10 else 3)) {
                 // El enlace venció o la red se cortó: se pide de nuevo desde donde estaba, cada vez con más espera.
                 val espera = (retries * 1500L).coerceAtMost(8_000L)
+                // Desde el segundo corte seguido, credencial nueva (la de antes pudo quedar marcada).
+                if (retries >= 1) com.scorpiontv.yt.motor.Credencial.olvidar()
                 retries++
                 scope.launch {
                     delay(espera)
@@ -252,6 +284,11 @@ class MusicService : MediaSessionService() {
                 player.seekToNextMediaItem(); player.prepare(); player.play()
             }
         }
+    }
+
+    private fun prepararSiguiente(player: ExoPlayer) {
+        val i = player.nextMediaItemIndex
+        if (i != C.INDEX_UNSET && i < player.mediaItemCount) MusicSource.preparar(this, player.getMediaItemAt(i).mediaId)
     }
 
     /** Radio sin fin: si se escucha una radio y quedan pocas canciones, se suman más parecidas. */
