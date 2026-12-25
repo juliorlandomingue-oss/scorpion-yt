@@ -131,7 +131,7 @@ fun PasarseAPro(volver: (() -> Unit)?) {
     val tele = LocalTele.current
     var conCodigo by remember { mutableStateOf(false) }
     if (conCodigo) {
-        PonerCodigo("Usar un código", "Escribí tu código especial y ${BuildConfig.NOMBRE} queda abierta en este equipo.", "Abrir", { conCodigo = false }) { Licencia.abrir(c, it); c.avisar("¡Listo! Ya no tiene límite"); volver?.invoke() }
+        PonerCodigo("Usar un código", "Escribí tu código de 3 meses y ${BuildConfig.NOMBRE} se abre en este equipo.", "Abrir", { conCodigo = false }) { Licencia.abrir(c, it); c.avisar("¡Listo! Ya podés usar la app"); volver?.invoke() }
         return
     }
     if (volver != null) BackHandler { volver() }

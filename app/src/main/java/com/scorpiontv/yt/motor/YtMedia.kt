@@ -131,7 +131,7 @@ object YtMedia {
     }
 
     /** Lo que suena: video + audio por separado (como manda YouTube), o el vivo por HLS. `audioLang` vacío = automático. */
-    fun source(s: YtStream, wantedHeight: Int, subtitle: YtStream.Sub?, audioLang: String = ""): MediaSource {
+    fun source(s: YtStream, wantedHeight: Int, subtitle: YtStream.Sub?, audioLang: String = "", forzarMuxed: Boolean = false): MediaSource {
         if (s.live && s.hls.isNotBlank()) {
             return HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.hls))
         }
@@ -143,6 +143,12 @@ object YtMedia {
                 .build()
         })
         val mf = DefaultMediaSourceFactory(factory)
+        // Plan C: si los enlaces separados (video+audio) siguen fallando, se cae al stream combinado, más estable.
+        if (forzarMuxed) {
+            s.muxed.maxByOrNull { it.height }?.let {
+                return mf.createMediaSource(MediaItem.Builder().setUri(it.url).setSubtitleConfigurations(subs).build())
+            }
+        }
         val h = pickHeight(s, wantedHeight)
         val video = s.video.filter { playableVideo(it) && it.height == h }.maxByOrNull { it.bitrate }
         val pistas = s.audio.filter { it.mime.contains("mp4") || it.mime.contains("m4a") }

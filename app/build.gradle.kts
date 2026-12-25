@@ -22,8 +22,8 @@ android {
         create("video") {
             dimension = "app"
             applicationId = "com.scorpiontv.youtubes"
-            versionCode = 9
-            versionName = "1.4.0"
+            versionCode = 10
+            versionName = "1.4.1"
             resValue("string", "app_name", "YouTube S")
             buildConfigField("String", "APP", "\"youtube\"")
             buildConfigField("String", "NOMBRE", "\"YouTube S\"")
@@ -32,8 +32,8 @@ android {
         create("musica") {
             dimension = "app"
             applicationId = "com.scorpiontv.ytmusics"
-            versionCode = 9
-            versionName = "1.4.0"
+            versionCode = 10
+            versionName = "1.4.1"
             resValue("string", "app_name", "YT Music S")
             buildConfigField("String", "APP", "\"musica\"")
             buildConfigField("String", "NOMBRE", "\"YT Music S\"")

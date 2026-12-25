@@ -121,7 +121,7 @@ object Licencia {
     suspend fun abrir(c: Context, codigo: String) {
         pedir("canjearCodigoGo", JSONObject().put("codigo", codigo).put("equipo", equipo(c)).put("tele", esTele(c)))
         prueba(c)
-        if (!abierta) throw Error("Ese código es para entrar, no para sacar el límite. Pedile el pase a Pro a tu revendedor.")
+        if (!abierta) throw Error("Ese código es de prueba. Pedile a tu revendedor un código de 3 meses.")
     }
 
     fun enlacePro(c: Context): String {

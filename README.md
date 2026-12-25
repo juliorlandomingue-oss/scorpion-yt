@@ -1,6 +1,6 @@
 # YouTube S y YT Music S
 
-Código fuente de las apps para Android **YouTube S** (video) y **YT Music S** (música), versión 1.4.0.
+Código fuente de las apps para Android **YouTube S** (video) y **YT Music S** (música), versión 1.4.1.
 
 Licencia: **GPL-3.0** (ver `LICENSE`). Se puede usar, estudiar, cambiar y repartir bajo esos términos.
 

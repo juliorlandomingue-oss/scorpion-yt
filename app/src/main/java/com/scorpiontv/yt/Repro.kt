@@ -67,6 +67,7 @@ class Repro(private val c: Context, private val alcance: CoroutineScope, private
 
     private var pedido: Job? = null
     private var fallos = 0
+    private var muxed = false   // plan C: tras varios cortes, cae al stream combinado (más estable)
     private var sanoDesde = 0L
 
     val siguiente get() = datos?.related?.firstOrNull { it.isVideo && !it.live && anteriores.none { a -> a.url == it.url } } ?: datos?.related?.firstOrNull { it.isVideo }
@@ -95,9 +96,10 @@ class Repro(private val c: Context, private val alcance: CoroutineScope, private
             }
             override fun onPlayerError(e: PlaybackException) {
                 // YouTube corta los enlaces (403): se pide el video de nuevo y sigue en el mismo segundo.
-                if (System.currentTimeMillis() - sanoDesde > 30_000 && sanoDesde > 0) fallos = 0
+                if (System.currentTimeMillis() - sanoDesde > 30_000 && sanoDesde > 0) { fallos = 0; muxed = false }
                 // Desde el segundo corte seguido se arma una credencial nueva (la de antes pudo quedar marcada).
                 if (fallos >= 1) com.scorpiontv.yt.motor.Credencial.olvidar()
+                if (fallos >= 2) muxed = true   // plan C
                 if (fallos < 4) { fallos++; reconectando = true; pedir(if (vivo) 0L else exo.currentPosition.coerceAtLeast(0L)) }
                 else { reconectando = false; error = "No se pudo reproducir este video." }
             }
@@ -124,7 +126,7 @@ class Repro(private val c: Context, private val alcance: CoroutineScope, private
     fun abrir(v: YtItem, desde: Long? = null, volviendo: Boolean = false) {
         guardar()
         item?.takeIf { !volviendo && it.url != v.url }?.let { anteriores.addLast(it); if (anteriores.size > 30) anteriores.removeFirst() }
-        item = v; datos = null; subtitulo = null; audioIdioma = ""; fallos = 0; sanoDesde = 0; siguienteEn = -1; pos = 0; dura = v.duration * 1000; reconectando = false
+        item = v; datos = null; subtitulo = null; audioIdioma = ""; fallos = 0; muxed = false; sanoDesde = 0; siguienteEn = -1; pos = 0; dura = v.duration * 1000; reconectando = false
         if (conHistorial) guardado.visto(v)
         pedir(desde ?: if (conHistorial) guardado.position(v.url) else 0L)
     }
@@ -152,7 +154,7 @@ class Repro(private val c: Context, private val alcance: CoroutineScope, private
                 try {
                     val s = YtClient.stream(c, v.url, usarListo = fallos == 0)
                     datos = s
-                    exo.setMediaSource(YtMedia.source(s, calidad, subtitulo, audioIdioma), if (s.live) C.TIME_UNSET else desde)
+                    exo.setMediaSource(YtMedia.source(s, calidad, subtitulo, audioIdioma, muxed), if (s.live) C.TIME_UNSET else desde)
                     exo.prepare(); exo.play()
                     return@launch
                 } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -163,14 +165,14 @@ class Repro(private val c: Context, private val alcance: CoroutineScope, private
         }
     }
 
-    fun reintentar() { fallos = 0; pedir(if (vivo) 0L else pos) }
+    fun reintentar() { fallos = 0; muxed = false; com.scorpiontv.yt.motor.Credencial.olvidar(); pedir(if (vivo) 0L else pos) }
 
     /** Cambia la calidad o el subtítulo sin perder el lugar. */
     fun elegir(calidad: Int = this.calidad, sub: YtStream.Sub? = subtitulo, audio: String = this.audioIdioma) {
         this.calidad = calidad; subtitulo = sub; audioIdioma = audio; guardado.quality = calidad
         val s = datos ?: return
         val en = exo.currentPosition
-        try { exo.setMediaSource(YtMedia.source(s, calidad, sub, audio), if (s.live) C.TIME_UNSET else en); exo.prepare() } catch (e: Exception) { error = e.message }
+        try { exo.setMediaSource(YtMedia.source(s, calidad, sub, audio, muxed), if (s.live) C.TIME_UNSET else en); exo.prepare() } catch (e: Exception) { error = e.message }
     }
 
     fun alternar() {
