@@ -447,8 +447,7 @@ fun Ajustes(nav: Nav) {
                 Renglon("Calidad de los videos", nombreCalidad(nav.repro.calidad), Icons.Outlined.HighQuality) { calidades = true }
                 Renglon("Borrar el historial", "Lo visto y los videos a medio ver", Icons.Outlined.DeleteOutline) { nav.guardado.borrarVistos(); c.avisar("Historial borrado") }
                 RenglonPro(Modifier) { nav.ir(Pagina.Pro()) }
-                T("${BuildConfig.NOMBRE} ${BuildConfig.VERSION_NAME} · código ${Licencia.revendedor(c)?.codigo.orEmpty()}", 13.sp, Col.gris, m = Modifier.padding(14.dp))
-                T("Motor propio de Scorpion TV. Usa YouTube.js y BgUtils.", 12.sp, Col.gris, m = Modifier.padding(horizontal = 14.dp))
+                T("${BuildConfig.NOMBRE} ${BuildConfig.VERSION_NAME}", 13.sp, Col.gris, m = Modifier.padding(14.dp))
             }
         }
     }

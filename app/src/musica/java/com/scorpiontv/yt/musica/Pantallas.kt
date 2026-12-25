@@ -478,8 +478,7 @@ fun Ajustes(nav: Nav) {
                 Interruptor("Seguir con música parecida", "Al terminar la lista no se corta", Icons.Outlined.AllInclusive, MusicHub.autoContinue) { MusicHub.setAutoContinue(c, it) }
                 Renglon("Apagar sola", textoDormir(), Icons.Outlined.Bedtime) { dormir = true }
                 Renglon("Pasarme a Play Pro", if (Licencia.abierta) "Sin límite en este equipo" else if (Licencia.dias == 1) "Te queda 1 día gratis" else "Te quedan ${Licencia.dias} días gratis", Icons.Outlined.WorkspacePremium) { nav.ir(Pagina.Pro()) }
-                T("${BuildConfig.NOMBRE} ${BuildConfig.VERSION_NAME} · código ${Licencia.revendedor(c)?.codigo.orEmpty()}", 13.sp, Col.gris, m = Modifier.padding(14.dp))
-                T("Motor propio de Scorpion TV. Usa YouTube.js, BgUtils y las letras de LRCLIB.", 12.sp, Col.gris, m = Modifier.padding(horizontal = 14.dp))
+                T("${BuildConfig.NOMBRE} ${BuildConfig.VERSION_NAME}", 13.sp, Col.gris, m = Modifier.padding(14.dp))
             }
         }
     }
